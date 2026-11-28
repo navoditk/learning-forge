@@ -4596,7 +4596,15 @@ produced 56 banks; with the three held patches applied in a throwaway worktree a
 4,379, `test:integration` 421 (1 skipped), `test:e2e` 131 passed. The real merge, install, G-SOURCE, accessibility pass
 and the apply trigger remain owner-only; nothing was applied to `main` or pushed beyond this record.
 
-There are 372 decisions: D-01 through D-75, D-139, D-142, D-145–D-372 approved;
+### D-373 — Window deadline extended to 2026-12-06 (owner instruction 2026-11-28)
+
+The owner told the integrator to "extend window and continue" for window `claude-window-20261115b`. No date was named,
+so the integrator chose one week: the deadline moves from 2026-11-29 to 2026-12-06T21:00Z. The 200-invocation ceiling
+(D-364), concurrency 3, scope and every preserved human gate are unchanged; no aggregate renewal. The ledger stays at
+about 108 invocations. **Not authorized:** applying the held activation patches, the real merges or install, deploy,
+release.
+
+There are 373 decisions: D-01 through D-75, D-139, D-142, D-145–D-373 approved;
 D-76 through D-138, D-140, D-141, D-143 and D-144 open.
 The grouping below is a
 historical map of which implementation gates each decision originally blocked;
