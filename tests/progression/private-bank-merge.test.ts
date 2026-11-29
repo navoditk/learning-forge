@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gunzipSync, gzipSync } from 'node:zlib';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -186,6 +187,69 @@ describe('private bank merge: success path', () => {
     const s = setup();
     expect(run(s, {}, true).ok).toBe(true);
     expect(existsSync(s.out)).toBe(false);
+  });
+
+  it('accepts a gzipped --package and leaves it unmodified', () => {
+    const s = setup();
+    writeFileSync(s.pkg, gzipSync(JSON.stringify({ banks: [s.pilot] })));
+    const before = readFileSync(s.pkg);
+    const report = run(s);
+    expect(report.ok).toBe(true);
+    expect(JSON.parse(readFileSync(s.out, 'utf8')).banks).toHaveLength(2);
+    expect(readFileSync(s.pkg).equals(before)).toBe(true);
+    noLeaks(report);
+  });
+
+  it('writes a gzipped output with mode 0600 under --gzip, matching the plain output', () => {
+    const plain = setup();
+    expect(run(plain).ok).toBe(true);
+    const s = setup();
+    const previous = process.umask(0o022);
+    let report: MergeReport;
+    try {
+      report = mergePrivateBanks(
+        {
+          packagePath: s.pkg,
+          draftsDir: s.drafts,
+          manifestPath: s.manifest,
+          outPath: s.out,
+          gzip: true,
+        },
+        { ...s.deps, publicItems: [] },
+      );
+    } finally {
+      process.umask(previous);
+    }
+    expect(report.ok).toBe(true);
+    const raw = readFileSync(s.out);
+    expect(raw[0]).toBe(0x1f);
+    expect(raw[1]).toBe(0x8b);
+    expect(gunzipSync(raw).toString('utf8')).toBe(readFileSync(plain.out, 'utf8'));
+    expect(statSync(s.out).mode & 0o777).toBe(0o600);
+    noLeaks(report);
+  });
+
+  it('does not write under --gzip --dry-run', () => {
+    const s = setup();
+    const report = mergePrivateBanks(
+      {
+        packagePath: s.pkg,
+        draftsDir: s.drafts,
+        manifestPath: s.manifest,
+        outPath: s.out,
+        gzip: true,
+        dryRun: true,
+      },
+      { ...s.deps, publicItems: [] },
+    );
+    expect(report.ok).toBe(true);
+    expect(existsSync(s.out)).toBe(false);
+  });
+
+  it('parses --gzip and defaults to plain output', () => {
+    const base = ['--package', 'p', '--manifest', 'm', '--out', 'o'];
+    expect(parseArgs(base).gzip).toBe(false);
+    expect(parseArgs([...base, '--gzip']).gzip).toBe(true);
   });
 
   it('skips an identical existing bank', () => {

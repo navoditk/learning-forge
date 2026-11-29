@@ -87,6 +87,13 @@ Installing the merged package on a server and setting `LEARNING_FORGE_ASSESSMENT
 of section 3. Installing before the selection flip is safe: banks of units introduced by a later program
 version are optional (the pending-bank rule), so a package that carries them still loads.
 
+**Render 1 MB secret-file cap.** Render limits all secret files on a service to 1 MB combined, and the merged
+package is about 1.75 MB as JSON but about 150 KB gzipped. The loader accepts a gzip-compressed package, detected
+by its magic bytes (not the file name), with a 32 MiB decompressed-size cap. Produce one with the merge script's
+`--gzip` flag (mode 0600; default output stays plain) or with `gzip -9 -k <package>`, then mount the `.gz` file
+unchanged. No environment change other than pointing `LEARNING_FORGE_ASSESSMENT_PACKAGE_PATH` at that file;
+everything after decompression (schema, hashes, required-bank rules) is identical and still fails closed.
+
 ## 3. Activation order per unit (after the merge and install)
 
 1. Stamp the unit and its lessons (and, for Spelling and Geometry, the 13 banks): they are `pending_review`

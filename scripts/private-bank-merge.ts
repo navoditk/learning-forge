@@ -3,7 +3,7 @@
  * private assessment package, plus the D-216 non-reuse check (D-287, D-288).
  *
  *   npx tsx scripts/private-bank-merge.ts --package <path> --drafts <dir> \
- *     --manifest <sha256 file> --out <new path> [--practice-check] [--dry-run]
+ *     --manifest <sha256 file> --out <new path> [--practice-check] [--dry-run] [--gzip]
  *
  * Other units: add `--bank-metadata <public json>` (and `--drafts`, which is
  * then required) to take the approved bank identities, digests and
@@ -14,7 +14,8 @@
  * or any exception reaches stdout, stderr or the output file except the merged
  * package itself. Reports contain fixed check names and failure codes, counts,
  * 64-hex hashes, and identifiers that match SAFE_ID. The existing package is
- * never modified in place; the output is created exclusively with mode 0600.
+ * never modified in place; `--package` may be plain or gzip (magic bytes), and
+ * `--gzip` writes the output gzipped (default plain); the output is created exclusively with mode 0600.
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -22,6 +23,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { gzipSync } from 'node:zlib';
 
 import { z } from 'zod';
 
@@ -29,6 +31,7 @@ import type { RequiredBank } from '../src/assessment/private-package-store';
 import {
   GRADE_6_MATH_PACKAGE_BANKS,
   PackageSchema,
+  readPackageText,
   validatePackageIntegrity,
 } from '../src/assessment/private-package-store';
 
@@ -75,6 +78,8 @@ export type MergeOptions = {
   manifestPath: string;
   outPath: string;
   dryRun?: boolean;
+  /** Write the output gzip-compressed (mode 0600); default is plain JSON. */
+  gzip?: boolean;
 };
 
 const BankMetadataRefSchema = z
@@ -461,7 +466,7 @@ export function mergePrivateBanks(options: MergeOptions, deps: MergeDeps = {}): 
   // Existing package.
   let existing: AnyBank[];
   try {
-    existing = PackageSchema.parse(JSON.parse(readFileSync(packagePath, 'utf8'))).banks;
+    existing = PackageSchema.parse(JSON.parse(readPackageText(packagePath))).banks;
   } catch {
     record('existing package parses', false, 'code=PACKAGE_UNREADABLE_OR_INVALID');
     return finish();
@@ -592,15 +597,24 @@ export function mergePrivateBanks(options: MergeOptions, deps: MergeDeps = {}): 
     lines.push(`dry run: nothing written; merged output sha256 would be ${outputHash}`);
   } else {
     let written = true;
+    let gzipHash: string | undefined;
     try {
-      writeFileSync(outPath, text, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+      if (options.gzip) {
+        const compressed = gzipSync(Buffer.from(text, 'utf8'), { level: 9 });
+        writeFileSync(outPath, compressed, { flag: 'wx', mode: 0o600 });
+        gzipHash = createHash('sha256').update(compressed).digest('hex');
+      } else {
+        writeFileSync(outPath, text, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+      }
     } catch {
       written = false;
     }
     record(
       'merged package written (exclusive, mode 0600)',
       written,
-      written ? `sha256 ${outputHash}` : 'code=WRITE_FAILED',
+      written
+        ? `sha256 ${outputHash}${gzipHash ? ` gzip-sha256 ${gzipHash}` : ''}`
+        : 'code=WRITE_FAILED',
     );
   }
   lines.push(
@@ -633,6 +647,7 @@ export function parseArgs(
     manifestPath: required('manifest'),
     outPath: required('out'),
     dryRun: argv.includes('--dry-run'),
+    gzip: argv.includes('--gzip'),
     // Public-practice checks always run (fail closed); the flag is accepted for explicitness.
     practiceCheck: argv.includes('--practice-check'),
   };

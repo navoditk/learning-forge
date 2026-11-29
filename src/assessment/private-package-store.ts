@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 
 import { z } from 'zod';
 
@@ -294,6 +295,35 @@ export function validatePackageIntegrity(
   }
 }
 
+/** Hard cap on a decompressed package so a corrupt or hostile file cannot exhaust memory. */
+export const MAX_DECOMPRESSED_PACKAGE_BYTES = 32 * 1024 * 1024;
+
+/**
+ * Reads a package file as UTF-8 text. A gzip-compressed package is detected by
+ * its magic bytes (1f 8b), never by file name, and inflated under a hard size
+ * cap; any other content is returned exactly as `readFileSync(path, 'utf8')`
+ * would. Failures throw without including file content.
+ */
+export function readPackageText(packagePath: string): string {
+  // A gzip file larger than the cap is refused before it is read into memory
+  // (a valid member followed by padding would otherwise bypass the output cap).
+  const fd = openSync(packagePath, 'r');
+  try {
+    const magic = Buffer.alloc(2);
+    const isGzip = readSync(fd, magic, 0, 2, 0) === 2 && magic[0] === 0x1f && magic[1] === 0x8b;
+    if (isGzip && fstatSync(fd).size > MAX_DECOMPRESSED_PACKAGE_BYTES) {
+      throw new Error('Private assessment package is too large');
+    }
+  } finally {
+    closeSync(fd);
+  }
+  const raw = readFileSync(packagePath);
+  if (raw.length >= 2 && raw[0] === 0x1f && raw[1] === 0x8b) {
+    return gunzipSync(raw, { maxOutputLength: MAX_DECOMPRESSED_PACKAGE_BYTES }).toString('utf8');
+  }
+  return raw.toString('utf8');
+}
+
 /**
  * Loads a reviewed held-out package mounted outside the public repository.
  * Missing, malformed, or mismatched packages fail closed; public practice
@@ -303,7 +333,7 @@ export class PrivateAssessmentPackageStore implements AssessmentStore {
   private readonly banks: Map<string, HeldOutAssessmentBank>;
 
   constructor(packagePath: string, requiredBanks: readonly RequiredBank[] = []) {
-    const parsed = PackageSchema.parse(JSON.parse(readFileSync(packagePath, 'utf8')));
+    const parsed = PackageSchema.parse(JSON.parse(readPackageText(packagePath)));
     validatePackageIntegrity(parsed.banks, requiredBanks);
     this.banks = new Map(
       parsed.banks.map((bank) => [
