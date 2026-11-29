@@ -305,21 +305,35 @@ export const MAX_DECOMPRESSED_PACKAGE_BYTES = 32 * 1024 * 1024;
  * would. Failures throw without including file content.
  */
 export function readPackageText(packagePath: string): string {
-  // A gzip file larger than the cap is refused before it is read into memory
+  // Oversized compressed files are refused before they are read into memory
   // (a valid member followed by padding would otherwise bypass the output cap).
   const fd = openSync(packagePath, 'r');
   try {
-    const magic = Buffer.alloc(2);
-    const isGzip = readSync(fd, magic, 0, 2, 0) === 2 && magic[0] === 0x1f && magic[1] === 0x8b;
-    if (isGzip && fstatSync(fd).size > MAX_DECOMPRESSED_PACKAGE_BYTES) {
-      throw new Error('Private assessment package is too large');
-    }
+    const head = Buffer.alloc(4);
+    const n = readSync(fd, head, 0, 4, 0);
+    const isGzip = n >= 2 && head[0] === 0x1f && head[1] === 0x8b;
+    const isBase64Gzip = n === 4 && head.toString('latin1') === 'H4sI';
+    const size = isGzip || isBase64Gzip ? fstatSync(fd).size : 0;
+    const limit = isBase64Gzip
+      ? Math.ceil((MAX_DECOMPRESSED_PACKAGE_BYTES * 4) / 3) + 1024
+      : MAX_DECOMPRESSED_PACKAGE_BYTES;
+    if (size > limit) throw new Error('Private assessment package is too large');
   } finally {
     closeSync(fd);
   }
   const raw = readFileSync(packagePath);
   if (raw.length >= 2 && raw[0] === 0x1f && raw[1] === 0x8b) {
     return gunzipSync(raw, { maxOutputLength: MAX_DECOMPRESSED_PACKAGE_BYTES }).toString('utf8');
+  }
+  // Text-only hosts (Render secret files re-encode binary uploads) carry the same gzip
+  // package as base64 text; "H4sI" is the base64 form of the gzip magic bytes.
+  if (raw.length >= 4 && raw.subarray(0, 4).toString('latin1') === 'H4sI') {
+    const text = raw.toString('latin1').replace(/\s+/g, '');
+    const bytes = Buffer.from(text, 'base64');
+    if (bytes.toString('base64') !== text) {
+      throw new Error('Private assessment package is not canonical base64');
+    }
+    return gunzipSync(bytes, { maxOutputLength: MAX_DECOMPRESSED_PACKAGE_BYTES }).toString('utf8');
   }
   return raw.toString('utf8');
 }

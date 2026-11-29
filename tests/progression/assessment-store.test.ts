@@ -104,6 +104,37 @@ describe('held-out assessment package gzip support', () => {
     expect(await store.getBank(ref)).toBeDefined();
   });
 
+  it('loads a base64-text gzip package (text-only secret-file hosts) like the plain one', async () => {
+    const b64 = gzipSync(json).toString('base64');
+    expect(readPackageText(write('b64.gz', b64))).toBe(json);
+    expect(readPackageText(write('b64-wrapped.gz', `${b64.replace(/(.{76})/g, '$1\n')}\n`))).toBe(
+      json,
+    );
+    const store = new PrivateAssessmentPackageStore(write('b64-store.gz', b64), required);
+    expect(await store.getBank(ref)).toBeDefined();
+  });
+
+  it('fails closed on corrupt, truncated, over-cap or non-base64 base64-gzip text', () => {
+    const b64 = gzipSync(json).toString('base64');
+    expect(() =>
+      readPackageText(write('b64-bad.gz', `${b64.slice(0, 40)}!!${b64.slice(42)}`)),
+    ).toThrow();
+    expect(() => readPackageText(write('b64-trunc.gz', b64.slice(0, 60)))).toThrow();
+    // Non-canonical padding bits: same bytes, different text.
+    expect(() =>
+      readPackageText(write('b64-noncanon.gz', 'H4sIAAAAAAAAE6uuBQBDv6ajAgAAAB==')),
+    ).toThrow();
+    const bomb = gzipSync(Buffer.alloc(MAX_DECOMPRESSED_PACKAGE_BYTES + 1, 0x20)).toString(
+      'base64',
+    );
+    expect(() => readPackageText(write('b64-bomb.gz', bomb))).toThrow();
+    expect(() =>
+      readPackageText(
+        write('b64-huge.gz', `H4sI${'A'.repeat(MAX_DECOMPRESSED_PACKAGE_BYTES * 2)}`),
+      ),
+    ).toThrow('Private assessment package is too large');
+  });
+
   it('returns plain content byte-for-byte unchanged', () => {
     const text = `${JSON.stringify(document, null, 2)}\n`;
     expect(readPackageText(write('pretty.json', text))).toBe(text);
